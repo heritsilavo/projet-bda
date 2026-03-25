@@ -9,6 +9,7 @@ Système de gestion des notes académiques avec CRUD complet pour Étudiants, Ma
 - [Prérequis](#-prérequis)
 - [Installation](#-installation)
 - [Configuration Prisma](#-configuration-prisma)
+- [Configuration des Triggers SQL](#-configuration-des-triggers-sql)
 - [Build et Lancement](#-build-et-lancement)
 - [Structure du Projet](#-structure-du-projet)
 - [API Routes](#-api-routes)
@@ -166,7 +167,141 @@ bda/
 
 ---
 
-## 🚀 Build et Lancement
+## � Configuration des Triggers SQL
+
+Après avoir configuré Prisma et créé les tables, vous devez exécuter les triggers SQL suivants pour activer le calcul automatique des moyennes et l'audit des notes.
+
+### Exécution des Triggers
+
+Connectez-vous à votre base de données PostgreSQL et exécutez les commandes SQL suivantes :
+
+```sql
+-- Fonction pour calculer automatiquement la moyenne des étudiants
+CREATE OR REPLACE FUNCTION calcul_moyenne()
+RETURNS TRIGGER AS $$
+DECLARE
+  etu_id INT;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    etu_id := OLD."etudiantId";
+  ELSE
+    etu_id := NEW."etudiantId";
+  END IF;
+
+  UPDATE "Etudiant"
+  SET moyenne = COALESCE((
+    SELECT SUM(n.note * m.coef) / NULLIF(SUM(m.coef), 0)
+    FROM "Note" n
+    JOIN "Matiere" m ON n."matiereId" = m.id
+    WHERE n."etudiantId" = etu_id
+  ), 0)
+  WHERE id = etu_id;
+
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Supprimer le trigger s'il existe déjà
+DROP TRIGGER IF EXISTS trigger_moyenne ON "Note";
+
+-- Créer le trigger pour le calcul automatique des moyennes
+CREATE TRIGGER trigger_moyenne
+AFTER INSERT OR UPDATE OR DELETE ON "Note"
+FOR EACH ROW
+EXECUTE FUNCTION calcul_moyenne();
+
+-- Fonction d'audit pour tracer les modifications des notes
+CREATE OR REPLACE FUNCTION audit_note()
+RETURNS TRIGGER AS $$
+DECLARE
+  etu_nom TEXT;
+  mat_design TEXT;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    SELECT nom INTO etu_nom FROM "Etudiant" WHERE id = NEW."etudiantId";
+    SELECT design INTO mat_design FROM "Matiere" WHERE id = NEW."matiereId";
+
+    INSERT INTO "AuditNote"(
+      operation, date, "etudiantId", nom, matiere, "noteNouveau", utilisateur
+    )
+    VALUES (
+      'INSERT', NOW(), NEW."etudiantId", etu_nom, mat_design, NEW.note, current_user
+    );
+
+    RETURN NEW;
+
+  ELSIF TG_OP = 'UPDATE' THEN
+    SELECT nom INTO etu_nom FROM "Etudiant" WHERE id = NEW."etudiantId";
+    SELECT design INTO mat_design FROM "Matiere" WHERE id = NEW."matiereId";
+
+    INSERT INTO "AuditNote"(
+      operation, date, "etudiantId", nom, matiere, "noteAncien", "noteNouveau", utilisateur
+    )
+    VALUES (
+      'UPDATE', NOW(), NEW."etudiantId", etu_nom, mat_design, OLD.note, NEW.note, current_user
+    );
+
+    RETURN NEW;
+
+  ELSIF TG_OP = 'DELETE' THEN
+    SELECT nom INTO etu_nom FROM "Etudiant" WHERE id = OLD."etudiantId";
+    SELECT design INTO mat_design FROM "Matiere" WHERE id = OLD."matiereId";
+
+    INSERT INTO "AuditNote"(
+      operation, date, "etudiantId", nom, matiere, "noteAncien", utilisateur
+    )
+    VALUES (
+      'DELETE', NOW(), OLD."etudiantId", etu_nom, mat_design, OLD.note, current_user
+    );
+
+    RETURN OLD;
+  END IF;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Supprimer le trigger d'audit s'il existe déjà
+DROP TRIGGER IF EXISTS trigger_audit ON "Note";
+
+-- Créer le trigger d'audit
+CREATE TRIGGER trigger_audit
+AFTER INSERT OR UPDATE OR DELETE ON "Note"
+FOR EACH ROW
+EXECUTE FUNCTION audit_note();
+```
+
+### Comment exécuter les triggers
+
+1. **Via psql (ligne de commande)** :
+   ```bash
+   # Se connecter à la base de données
+   psql -U bda -d bda_db
+
+   # Copier-coller les commandes SQL ci-dessus
+   # Ou exécuter le fichier TRIGERS.sql fourni :
+   \i TRIGERS.sql
+
+   # Quitter
+   \q
+   ```
+
+2. **Via pgAdmin** :
+   - Ouvrez pgAdmin
+   - Connectez-vous à votre serveur PostgreSQL
+   - Sélectionnez la base `bda_db`
+   - Ouvrez l'éditeur de requête (Query Tool)
+   - Copiez-collez les commandes SQL ci-dessus
+   - Exécutez (F5 ou bouton Execute)
+
+3. **Via Prisma Studio** (non recommandé pour les triggers) :
+   - Les triggers doivent être exécutés directement sur la base de données
+
+**Important** : Ces triggers sont essentiels pour :
+- Le calcul automatique des moyennes des étudiants lors des modifications de notes
+- L'audit complet des opérations sur les notes (INSERT, UPDATE, DELETE)
+
+---
+
+## �🚀 Build et Lancement
 
 ### Mode Développement
 
