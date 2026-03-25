@@ -1,0 +1,50 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Etudiant {
+  id        Int     @id @default(autoincrement())
+  nom       String
+  moyenne   Float   @default(0)
+
+  notes     Note[]
+}
+
+model Matiere {
+  id        Int     @id @default(autoincrement())
+  design    String
+  coef      Float
+
+  notes     Note[]
+}
+
+model Note {
+  id          Int       @id @default(autoincrement())
+  etudiantId  Int
+  matiereId   Int
+  note        Float
+
+  etudiant    Etudiant  @relation(fields: [etudiantId], references: [id])
+  matiere     Matiere   @relation(fields: [matiereId], references: [id])
+
+  @@unique([etudiantId, matiereId])
+}
+
+model AuditNote {
+  id            Int      @id @default(autoincrement())
+  operation     String   // INSERT, UPDATE, DELETE
+  date          DateTime @default(now())
+
+  etudiantId    Int
+  nom           String
+  matiere       String
+
+  noteAncien    Float?
+  noteNouveau   Float?
+
+  utilisateur   String
+}
